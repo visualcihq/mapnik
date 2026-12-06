@@ -1,0 +1,51 @@
+name: VisualCI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  visual-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache libboost-all-dev libicu-dev libharfbuzz-dev \
+            libfreetype-dev libxml2-dev libpng-dev libjpeg-dev libtiff-dev libwebp-dev libavif-dev \
+            libproj-dev proj-data libcairo2-dev libgdal-dev libpq-dev libsqlite3-dev libssl-dev zlib1g-dev
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+
+      - name: Build
+        run: |
+          cmake --preset linux-gcc-release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DBUILD_TESTING=ON -DDISABLE_MAPNIK_AUTOSETUP=ON -DBUILD_DEMO_VIEWER=OFF -DBUILD_DEMO_CPP=OFF \
+            -DBUILD_BENCHMARK=OFF -DUSE_MEMORY_MAPPED_FILE=ON
+          cmake --build --preset linux-gcc-release
+          ccache -s
+
+      - name: Render the visual tests
+        working-directory: build/out
+        run: |
+          # An empty reference folder makes the runner save every render there
+          mkdir -p "$GITHUB_WORKSPACE/visualci-out"
+          ./mapnik-test-visual -j 4 --agg --cairo \
+            --images-dir "$GITHUB_WORKSPACE/visualci-out" --output-dir /tmp/visual-test-result || true
+          find "$GITHUB_WORKSPACE/visualci-out" -name '*.png' | wc -l
+
+      - uses: DocSpring/visualci/clients/github-action@v0.2.33
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: visualci-out
